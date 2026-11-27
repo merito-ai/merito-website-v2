@@ -3,6 +3,8 @@
 import { use, useState } from "react";
 import { createSupabaseBrowserClient } from "@/lib/supabaseAuth";
 import { getAbsoluteUrl } from "@/lib/site";
+import { TURNSTILE_SITE_KEY, otpOptions } from "@/lib/captcha";
+import TurnstileWidget from "@/components/TurnstileWidget";
 
 export default function LoginPage({
   searchParams,
@@ -12,6 +14,10 @@ export default function LoginPage({
   const { next, error: linkError } = use(searchParams);
   const [email, setEmail] = useState("");
   const [status, setStatus] = useState<"idle" | "sending" | "sent" | "error">("idle");
+  const [captchaToken, setCaptchaToken] = useState<string | null>(null);
+  // Bumped after every attempt to remount (reset) the single-use Turnstile token.
+  const [captchaKey, setCaptchaKey] = useState(0);
+  const submitDisabled = status === "sending" || (!!TURNSTILE_SITE_KEY && !captchaToken);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -37,14 +43,13 @@ export default function LoginPage({
     const callbackPath = `/hub/auth/callback?next=${encodeURIComponent(next ?? "")}`;
     const { error } = await supabase.auth.signInWithOtp({
       email: email.trim(),
-      options: {
-        // The exact URL this resolves to (both local and production) must be
-        // added to the Supabase project's Auth → URL Configuration → Redirect URLs
-        // allow-list, or the magic-link email will fail to redirect correctly.
-        emailRedirectTo: getAbsoluteUrl(callbackPath),
-      },
+      // The exact emailRedirectTo URL (both local and production) must be
+      // added to the Supabase project's Auth → URL Configuration → Redirect URLs
+      // allow-list, or the magic-link email will fail to redirect correctly.
+      options: otpOptions(getAbsoluteUrl(callbackPath), captchaToken),
     });
 
+    setCaptchaKey((k) => k + 1);
     setStatus(error ? "error" : "sent");
   };
 
@@ -136,16 +141,19 @@ export default function LoginPage({
               className="w-full box-border bg-white font-[family-name:var(--font-poppins)] text-black outline-none border border-[#dcdcdc] focus:border-[#ed1a24] transition-colors"
               style={{ padding: "13px 14px", borderRadius: 8, fontSize: 14, marginBottom: 12 }}
             />
+            {TURNSTILE_SITE_KEY && (
+              <TurnstileWidget key={captchaKey} siteKey={TURNSTILE_SITE_KEY} onToken={setCaptchaToken} />
+            )}
             <button
               type="submit"
-              disabled={status === "sending"}
+              disabled={submitDisabled}
               className="w-full font-[family-name:var(--font-poppins)] font-semibold text-white transition-colors"
               style={{
                 height: 50,
                 borderRadius: 8,
                 fontSize: 15,
-                background: status === "sending" ? "#dcdcdc" : "#ed1a24",
-                cursor: status === "sending" ? "default" : "pointer",
+                background: submitDisabled ? "#dcdcdc" : "#ed1a24",
+                cursor: submitDisabled ? "default" : "pointer",
                 border: "none",
               }}
             >

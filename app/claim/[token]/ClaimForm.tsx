@@ -3,6 +3,8 @@
 import { useEffect, useState } from "react";
 import { createSupabaseBrowserClient } from "@/lib/supabaseAuth";
 import { getAbsoluteUrl } from "@/lib/site";
+import { TURNSTILE_SITE_KEY, otpOptions } from "@/lib/captcha";
+import TurnstileWidget from "@/components/TurnstileWidget";
 
 type LoadState =
   | { kind: "loading" }
@@ -14,6 +16,10 @@ export default function ClaimForm({ token }: { token: string }) {
   const [state, setState] = useState<LoadState>({ kind: "loading" });
   const [email, setEmail] = useState("");
   const [sending, setSending] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [captchaToken, setCaptchaToken] = useState<string | null>(null);
+  // Bumped after every attempt to remount (reset) the single-use Turnstile token.
+  const [captchaKey, setCaptchaKey] = useState(0);
 
   useEffect(() => {
     fetch(`/api/public/claim/${token}`)
@@ -32,12 +38,19 @@ export default function ClaimForm({ token }: { token: string }) {
     e.preventDefault();
     if (!email.trim() || sending) return;
     setSending(true);
+    setFailed(false);
     const supabase = createSupabaseBrowserClient();
-    await supabase.auth.signInWithOtp({
+    const { error } = await supabase.auth.signInWithOtp({
       email: email.trim(),
-      options: { emailRedirectTo: getAbsoluteUrl(`/claim/${token}/confirm`) },
+      options: otpOptions(getAbsoluteUrl(`/claim/${token}/confirm`), captchaToken),
     });
     setSending(false);
+    setCaptchaKey((k) => k + 1);
+    // Pre-CAPTCHA behaviour (no key): always show "sent", as before.
+    if (error && TURNSTILE_SITE_KEY) {
+      setFailed(true);
+      return;
+    }
     setState({ kind: "sent" });
   }
 
@@ -68,9 +81,13 @@ export default function ClaimForm({ token }: { token: string }) {
           placeholder="you@example.com"
           required
         />
-        <button type="submit" disabled={sending}>
+        {TURNSTILE_SITE_KEY && (
+          <TurnstileWidget key={captchaKey} siteKey={TURNSTILE_SITE_KEY} onToken={setCaptchaToken} />
+        )}
+        <button type="submit" disabled={sending || (!!TURNSTILE_SITE_KEY && !captchaToken)}>
           {sending ? "Sending…" : "Claim my profile"}
         </button>
+        {failed && <p role="alert">Something went wrong. Please try again.</p>}
       </form>
     </div>
   );
